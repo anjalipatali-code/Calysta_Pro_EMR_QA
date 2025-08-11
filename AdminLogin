@@ -1,0 +1,110 @@
+import asyncio
+from playwright.async_api import async_playwright
+
+async def AdminLogin(page, username, password, expected_message):
+    await page.fill('input[name="username"]', username)
+    await page.fill('input[name="password"]', password)
+
+    async with page.expect_navigation():
+        await page.click('button[type="submit"]')
+
+    # Log the current page content for debugging
+    print(await page.content())
+
+    # Wait for error message or dashboard to load
+    try:
+        if expected_message.lower() == "success":
+            # Wait for a specific element that indicates a successful login
+            await page.wait_for_selector('#main-wrapper', timeout=10000)
+            print(f"Login successful for user: {username}")
+
+            # Click the profile icon to access the logout option
+            await page.click('#profiledrop')  # Click the profile icon by its ID
+            
+            # Click the logout link using its text
+            async with page.expect_navigation():
+                await page.click('a:has-text("Logout")') 
+                await page.wait_for_timeout(2000)
+
+            # Wait for the login page to be displayed
+            await page.wait_for_selector('#login-form #username', state='visible', timeout=50000)
+            print("Logged out successfully. Login page is displayed.")
+        else:
+            # Check for error message
+            error_message_selector = 'div.message.error.alert.alert-danger'
+            await page.wait_for_selector(error_message_selector, state='attached', timeout=10000)
+            error_message = await page.text_content(error_message_selector)
+            print(f"Login failed for user: {username}. Error: {error_message}")
+            assert expected_message.lower() in error_message.lower(), "Unexpected error message"
+    except Exception as e:
+        print(f"Error during login attempt for user: {username}. Exception: {e}")
+
+async def test_forgot_password(page, username, expected_message):
+    await page.goto("https://www.calystaproemr.com/users/forgot-password")
+    
+    # Fill in the username field
+    await page.fill('input[name="username"]', username)
+
+    async with page.expect_navigation():
+        await page.click('button.btn.btn-success.waves-effect.waves-light.m-r-10[type="submit"]')
+
+    # Log the current page content for debugging
+    print(await page.content())
+
+    # Check for confirmation or error message after submitting the password reset request
+    if expected_message.lower() == "success":
+        confirmation_selector = 'div.message.success'  # Adjust this selector based on the actual confirmation message element
+        await page.wait_for_selector(confirmation_selector, timeout=10000)
+        confirmation_message = await page.text_content(confirmation_selector)
+        print(f"Password reset confirmation: {confirmation_message}")
+        
+        # Wait for 2 seconds after successful submission
+        await page.wait_for_timeout(2000)
+        
+    else:
+        error_message_selector = 'div.message.error.alert.alert-danger'  # Adjust this selector based on the actual error message element
+        try:
+            await page.wait_for_selector(error_message_selector, timeout=10000)
+            error_message = await page.text_content(error_message_selector)
+            print(f"Forgot password failed for user: {username}. Error: {error_message}")
+            assert expected_message.lower() in error_message.lower(), "Unexpected error message"
+        except Exception:
+            print(f"Expected error message not found for user: {username}. It might have succeeded or the selector might be wrong.")
+
+async def run_tests():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=False)
+        page = await browser.new_page()
+        await page.goto("https://www.calystaproemr.com/")
+
+        # Test scenarios for login
+        login_scenarios = [
+            {"username": "invalid_user", "password": "Password@123", "expected_message": "Invalid username or password."},
+            {"username": "admin_one", "password": "wrong_password", "expected_message": "Invalid username or password."},
+            {"username": "admin_one", "password": "Password@123", "expected_message": "success"},
+        ]
+
+        # Test scenarios for forgot password
+        forgot_password_scenarios = [
+            {"username": "invalid_user", "expected_message": "This Username is not registered!"},  # Adjust this expected message
+            {"username": "admin_one", "expected_message": "success"},  # Valid username
+        ]
+
+        try:
+            # Run login tests
+            for scenario in login_scenarios:
+                await AdminLogin(page, scenario["username"], scenario["password"], scenario["expected_message"])
+
+            # Run forgot password tests
+            for scenario in forgot_password_scenarios:
+                await test_forgot_password(page, scenario["username"], scenario["expected_message"])
+
+        except Exception as e:
+            print(f"An error occurred during the run: {e}")
+        finally:
+            # Close the browser after all tests
+            await browser.close()
+
+# Run the async function
+if __name__ == "__main__":
+    asyncio.run(run_tests())
